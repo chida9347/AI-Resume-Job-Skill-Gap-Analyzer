@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   BookmarkPlus,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import ErrorBanner from '../components/ui/ErrorBanner.jsx'
+import PageLoader from '../components/ui/PageLoader.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import * as api from '../services/api.js'
@@ -21,21 +22,71 @@ import { interviewFromAnalysis } from '../utils/analysis.js'
 import { getErrorMessage } from '../utils/errors.js'
 
 export default function InterviewPage() {
+  const { id: savedSessionId } = useParams()
   const { analysis, role } = useWorkspace()
   const { isAuthenticated } = useAuth()
-  const interview = useMemo(() => interviewFromAnalysis(analysis), [analysis])
+  const [savedSession, setSavedSession] = useState(null)
+  const [sessionLoading, setSessionLoading] = useState(Boolean(savedSessionId))
+  const [sessionLoadError, setSessionLoadError] = useState('')
+  const interview = useMemo(
+    () => savedSession
+      ? interviewFromAnalysis({ interview: { role: savedSession.role, questions: savedSession.questions || [], tips: [] } })
+      : interviewFromAnalysis(analysis),
+    [savedSession, analysis],
+  )
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [answer, setAnswer] = useState('')
   const [result, setResult] = useState(null)
   const [evaluating, setEvaluating] = useState(false)
   const [error, setError] = useState('')
-  const [sessionId, setSessionId] = useState('')
+  const [sessionId, setSessionId] = useState(savedSessionId || '')
   const [sessionBusy, setSessionBusy] = useState(false)
   const [sessionNote, setSessionNote] = useState('')
 
+  useEffect(() => {
+    let active = true
+    if (!savedSessionId) {
+      setSavedSession(null)
+      setSessionId('')
+      setSessionLoading(false)
+      setSessionLoadError('')
+      setSessionNote('')
+      return () => { active = false }
+    }
+
+    setSessionLoading(true)
+    setSessionLoadError('')
+    api.getInterview(savedSessionId)
+      .then((session) => {
+        if (!active) return
+        setSavedSession(session)
+        setSessionId(session.id)
+        setSessionNote(`Loaded saved practice set with ${session.answers?.length || 0} previous answer(s). New reviews will be saved to this set.`)
+      })
+      .catch((failure) => {
+        if (active) setSessionLoadError(getErrorMessage(failure, 'This saved practice set could not be loaded.'))
+      })
+      .finally(() => {
+        if (active) setSessionLoading(false)
+      })
+
+    return () => { active = false }
+  }, [savedSessionId])
+
   const current = interview.questions[selectedIndex]
 
-  if (!analysis || !interview.questions.length) {
+  if (sessionLoading) return <PageLoader label="Opening saved practice set…" />
+
+  if (sessionLoadError) {
+    return (
+      <section className="interview-page">
+        <ErrorBanner>{sessionLoadError}</ErrorBanner>
+        <Link className="button-secondary" to="/history?tab=interviews"><ArrowLeft size={15} /> Back to practice sets</Link>
+      </section>
+    )
+  }
+
+  if (!interview.questions.length) {
     return (
       <EmptyState
         icon={MessageCircleQuestion}
@@ -72,6 +123,7 @@ export default function InterviewPage() {
         })),
       })
       setSessionId(saved.id)
+      setSavedSession(saved)
       setSessionNote('Practice set saved. Answers you evaluate will be stored with it.')
     } catch (failure) {
       setSessionNote(getErrorMessage(failure, 'The practice set could not be saved.'))
@@ -100,6 +152,9 @@ export default function InterviewPage() {
       if (sessionId) {
         const response = await api.submitInterviewAnswer(sessionId, payload)
         feedback = response.feedback || response
+        setSavedSession((currentSession) => currentSession
+          ? { ...currentSession, answers: [...(currentSession.answers || []), response] }
+          : currentSession)
       } else {
         feedback = await api.evaluateInterviewAnswer(payload)
       }
@@ -120,7 +175,7 @@ export default function InterviewPage() {
           <p>Questions are grounded in {interview.role || role || 'your target role'} and the skills and projects found in your resume.</p>
         </div>
         <div className="interview-heading-actions">
-          <Link className="button-secondary" to="/results"><ArrowLeft size={15} /> Back to results</Link>
+          <Link className="button-secondary" to={savedSession ? "/history?tab=interviews" : "/results"}><ArrowLeft size={15} /> {savedSession ? "Back to practice sets" : "Back to results"}</Link>
           {isAuthenticated && (
             <button className="button-secondary" type="button" onClick={savePracticeSet} disabled={sessionBusy || Boolean(sessionId)}>
               {sessionBusy ? <LoaderCircle className="spin" size={15} /> : <BookmarkPlus size={15} />}
@@ -131,6 +186,21 @@ export default function InterviewPage() {
       </div>
 
       {sessionNote && <div className="editor-note" role="status"><ShieldCheck size={17} /><div><b>Practice history</b><span>{sessionNote}</span></div></div>}
+      {savedSession?.answers?.length > 0 && (
+        <details className="results-about">
+          <summary>Previous answer attempts ({savedSession.answers.length})</summary>
+          <div className="results-about-grid">
+            {savedSession.answers.map((item) => (
+              <article key={item.id}>
+                <b>{item.question}</b>
+                <p>{item.answer}</p>
+                <p><strong>Practice score: {item.score}/100</strong></p>
+                {item.feedback?.feedback && <p>{item.feedback.feedback}</p>}
+              </article>
+            ))}
+          </div>
+        </details>
+      )}
 
       <div className="interview-layout">
         <aside className="question-list" aria-label="Interview questions">
