@@ -30,7 +30,7 @@ export default function AnalyzePage() {
   const inputRef = useRef(null)
   const [mode, setMode] = useState('upload')
   const [pastedResume, setPastedResume] = useState('')
-  const [saveHistory, setSaveHistory] = useState(true)
+  const [saveHistory, setSaveHistory] = useState(false)
   const [localError, setLocalError] = useState('')
 
   useEffect(() => {

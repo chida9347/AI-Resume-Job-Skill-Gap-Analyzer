@@ -12,7 +12,7 @@ class TestRateLimiting:
         monkeypatch.setattr(settings, "enable_rate_limit", True)
         monkeypatch.setattr(settings, "rate_limit_requests", 2)
         monkeypatch.setattr(settings, "rate_limit_window_seconds", 60)
-        RateLimitMiddleware._hits.clear()
+        RateLimitMiddleware.limiter._data.clear()
 
         payload = {"resume_skills": ["python"], "job_skills": ["python"]}
         assert client.post("/compare", json=payload).status_code == 200
@@ -28,7 +28,7 @@ class TestRateLimiting:
         settings = get_settings()
         monkeypatch.setattr(settings, "enable_rate_limit", True)
         monkeypatch.setattr(settings, "rate_limit_requests", 1)
-        RateLimitMiddleware._hits.clear()
+        RateLimitMiddleware.limiter._data.clear()
         for _ in range(5):
             assert client.get("/health").status_code == 200
 

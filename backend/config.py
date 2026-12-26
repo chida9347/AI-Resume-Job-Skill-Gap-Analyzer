@@ -6,6 +6,7 @@ development and deliberately avoid requiring any paid service.
 
 from __future__ import annotations
 
+import ipaddress
 from functools import lru_cache
 
 from pydantic import Field, field_validator
@@ -44,6 +45,18 @@ class Settings(BaseSettings):
     rate_limit_requests: int = 120
     rate_limit_window_seconds: int = 60
     enable_rate_limit: bool = True
+    # Number of reverse proxies that append to X-Forwarded-For. 0 ignores the header.
+    trusted_proxy_hops: int = 0
+    # Comma-separated IPs/CIDRs allowed to set X-Forwarded-For. Empty = ignore it.
+    trusted_proxies: str = ""
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _check_trusted_proxies(cls, value: str) -> str:
+        for item in value.split(","):
+            if item.strip():
+                ipaddress.ip_network(item.strip())  # fail at startup on a bad entry
+        return value
 
     log_level: str = "INFO"
 

@@ -28,6 +28,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from database import Base, engine  # noqa: E402
 from main import app  # noqa: E402
 from middleware import RateLimitMiddleware  # noqa: E402
+from routes.auth import _login_limiter
 from models import db as _db_models  # noqa: F401,E402  (register mappings)
 
 
@@ -36,10 +37,12 @@ def isolated_database():
     """Recreate the schema and clear the limiter before every test."""
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
-    RateLimitMiddleware._hits.clear()
+    RateLimitMiddleware.limiter._data.clear()
+    _login_limiter._data.clear()
     yield
     Base.metadata.drop_all(bind=engine)
-    RateLimitMiddleware._hits.clear()
+    RateLimitMiddleware.limiter._data.clear()
+    _login_limiter._data.clear()
 
 
 @pytest.fixture

@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { Suspense, useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
+import ErrorBoundary from '../ui/ErrorBoundary.jsx'
+import PageLoader from '../ui/PageLoader.jsx'
 import Sidebar from './Sidebar.jsx'
 import StepNav from './StepNav.jsx'
 import Topbar from './Topbar.jsx'
@@ -37,7 +39,11 @@ export default function AppLayout() {
         <Topbar onMenu={() => setNavOpen(true)} navOpen={navOpen} />
         {showSteps && <StepNav />}
         <main className="shell-content">
-          <Outlet />
+          <ErrorBoundary key={pathname}>
+            <Suspense fallback={<PageLoader label="Loading page..." />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
         <footer className="shell-footer">
           <span>ROLEPRINT <i>&middot;</i> CAREER TOOLS, WITH CLARITY</span>

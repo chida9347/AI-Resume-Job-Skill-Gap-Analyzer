@@ -107,3 +107,11 @@ lists current limits so they are not mistaken for bugs or guarantees.
   roles and focus styles, but a full WCAG audit has not been performed.
 - **Mobile layouts are responsive but not separately designed.** Complex tables
   and charts may be dense on small screens.
+
+## Audit notes (December 2026)
+- Negation, learning and ambiguous-word detection are narrow rules, not language understanding. "No experience with Docker, Kubernetes" (no "or") still counts Kubernetes. Negated skills are omitted, not reported.
+- Rate limits are in memory: per process (N workers allow N times the limit) and reset on restart. A full table refuses new keys until entries expire, so a distributed flood can block new users.
+- TRUSTED_PROXY_HOPS and TRUSTED_PROXIES must match the hosting proxy chain. Unset behind a proxy, all users share one address; too high allows spoofing.
+- A distributed attacker can still lock one email for up to 15 minutes. Registration still reveals whether an email exists.
+- Uploads over 1 MB are spooled to a temporary file while received; slow senders have no timeout.
+- With ENVIRONMENT=production the API refuses to start without JWT_SECRET.

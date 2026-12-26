@@ -69,6 +69,7 @@ SKILL_TAXONOMY: tuple[Skill, ...] = (
     _s("javascript", "JavaScript", _PROGRAMMING, ["js", "ecmascript", "es6"], ["typescript", "react", "node.js"]),
     _s("typescript", "TypeScript", _PROGRAMMING, ["ts"], ["javascript", "react"], ["javascript"]),
     _s("java", "Java", _PROGRAMMING, ["java 8", "java 11", "java 17", "java 21"], ["spring boot", "kotlin"]),
+    _s("c", "C", _PROGRAMMING, ["c programming", "c language", "C"], ["c++"], case_sensitive=["C"], include_name=False),
     _s("c++", "C++", _PROGRAMMING, ["cpp", "c plus plus"], ["c", "rust"], case_sensitive=["C++"]),
     _s("c#", "C#", _PROGRAMMING, ["csharp", "c sharp"], [".net", "java"], case_sensitive=["C#"]),
     _s("go", "Go", _PROGRAMMING, ["golang", "go language", "Go"], ["rust", "python"], case_sensitive=["Go"], include_name=False),
@@ -312,11 +313,71 @@ for _skill in SKILL_TAXONOMY:
         _ALIAS_INDEX.append((_skill, _alias, _alias_pattern(_alias, case_sensitive)))
 
 
+# Ordinary English that collides with a skill name.
+_NOT_A_SKILL = {
+    "r": re.compile(r"r\s*&", re.I),
+    "swift": re.compile(r"swift\s+(?:learner|response|action|turnaround)", re.I),
+    "express.js": re.compile(r"express\s+(?:my|your|their|our|ideas|interest|thoughts|yourself)\b", re.I),
+}
+# These names are also verbs, and "Used React to build" must still count. Treat
+# them as verbs only at the start of a line or in lowercase after a pronoun/modal.
+_VERB_USE = {
+    "go": re.compile(r"go\s+(?:to|on|through|ahead)\b", re.I),
+    "excel": re.compile(r"excel\s+(?:in|at)\b", re.I),
+    "react": re.compile(r"react\s+(?:quickly|to|fast|calmly)\b", re.I),
+}
+_LINE_START = re.compile(r"^\W*$")
+_AFTER_PRONOUN = re.compile(r"\b(?:i|to|will|can|must|you|we|they|who)\s+$", re.I)
+
+# Negation is deliberately narrow: an ambiguous comma list keeps its skills.
+_ITEM = r"[\w+#.-]+"
+_NEG = (
+    r"\b(?:(?:no|without(?:\s+any)?)\s+(?:(?:prior|professional|formal|real|hands[- ]on)\s+){0,2}"
+    r"(?:experience|knowledge|exposure)\s+(?:with|in|of)|"
+    r"(?:don't|do not|don’t)\s+have\s+(?:any\s+)?(?:experience|knowledge)\s+(?:with|in|of)|"
+    r"never\s+(?:used|worked\s+with)|not\s+familiar\s+with)\s+"
+)
+_NEGATED_BEFORE = re.compile(
+    _NEG + rf"(?:{_ITEM}(?:\s*,\s*{_ITEM})*\s*,?\s*(?:\bor\b|\bnor\b|/)\s*|{_ITEM}\s+and\s+)*$", re.I
+)
+_NEGATED_LIST_HEAD = re.compile(_NEG + rf"(?:{_ITEM}\s*,\s*)*$", re.I)
+_LIST_ENDS_WITH_OR = re.compile(rf"^(?:\s*,\s*{_ITEM})*\s*,?\s*(?:or|nor)\b", re.I)
+_NEGATED_AFTER = re.compile(
+    rf"^(?:(?:\s*,\s*{_ITEM})*\s*,?\s*\b(?:or|and)\b\s*{_ITEM}|\s*/\s*{_ITEM})*"
+    r"\s+(?:is|are)\s+not\s+(?:required|needed|necessary|mandatory)\b",
+    re.I,
+)
+_LANGS = r"(?:C\+\+|Java|Python)"
+_C_AFTER = re.compile(rf"C\s*(?:,|/|and\b|&)\s*{_LANGS}")
+_C_BEFORE = re.compile(rf"{_LANGS}\s*(?:,|/|and|&)\s*$")
+
+
+def _is_false_positive(skill: str, text: str, start: int, end: int) -> bool:
+    guard = _NOT_A_SKILL.get(skill)
+    if guard and guard.match(text, start):
+        return True
+    before = text[max(0, start - 120):start].split("\n")[-1]
+    after = text[end:end + 120].split("\n")[0]
+    verb = _VERB_USE.get(skill)
+    if verb and verb.match(text, start):
+        if _LINE_START.match(before) or (text[start:end].islower() and _AFTER_PRONOUN.search(before)):
+            return True
+    # A bare "C" counts only next to another language ("Series C" does not).
+    if skill == "c" and end - start == 1:
+        if after.startswith(("+", "#", "&D")) or not (_C_AFTER.match(text, start) or _C_BEFORE.search(before)):
+            return True
+    if _NEGATED_BEFORE.search(before) or _NEGATED_AFTER.match(after):
+        return True
+    return bool(_NEGATED_LIST_HEAD.search(before) and _LIST_ENDS_WITH_OR.match(after))
+
+
 def find_occurrences(text: str) -> list[dict]:
     """Return all alias occurrences, longest alias first to avoid double labels."""
     found: list[dict] = []
     for skill, alias, pattern in _ALIAS_INDEX:
         for match in pattern.finditer(text):
+            if _is_false_positive(skill.name, text, match.start(), match.end()):
+                continue
             found.append(
                 {
                     "skill": skill.name,

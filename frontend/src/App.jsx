@@ -1,24 +1,26 @@
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import AppLayout from './components/layout/AppLayout.jsx'
-import BuilderPage from './pages/BuilderPage.jsx'
 import PageLoader from './components/ui/PageLoader.jsx'
+import ErrorBoundary from './components/ui/ErrorBoundary.jsx'
 import ProtectedRoute from './components/ui/ProtectedRoute.jsx'
 import { useAuth } from './context/AuthContext.jsx'
-import AnalyzePage from './pages/AnalyzePage.jsx'
-import DashboardPage from './pages/DashboardPage.jsx'
-import EditorPage from './pages/EditorPage.jsx'
-import HistoryPage from './pages/HistoryPage.jsx'
-import InterviewPage from './pages/InterviewPage.jsx'
-import JobMatchPage from './pages/JobMatchPage.jsx'
-import LoginPage from './pages/LoginPage.jsx'
-import NotFoundPage from './pages/NotFoundPage.jsx'
-import ProfilePage from './pages/ProfilePage.jsx'
-import RegisterPage from './pages/RegisterPage.jsx'
-import ResultsPage from './pages/ResultsPage.jsx'
-import RoadmapPage from './pages/RoadmapPage.jsx'
-import SavedAnalysisPage from './pages/SavedAnalysisPage.jsx'
-import SettingsPage from './pages/SettingsPage.jsx'
+
+const BuilderPage = lazy(() => import('./pages/BuilderPage.jsx'))
+const AnalyzePage = lazy(() => import('./pages/AnalyzePage.jsx'))
+const DashboardPage = lazy(() => import('./pages/DashboardPage.jsx'))
+const EditorPage = lazy(() => import('./pages/EditorPage.jsx'))
+const HistoryPage = lazy(() => import('./pages/HistoryPage.jsx'))
+const InterviewPage = lazy(() => import('./pages/InterviewPage.jsx'))
+const JobMatchPage = lazy(() => import('./pages/JobMatchPage.jsx'))
+const LoginPage = lazy(() => import('./pages/LoginPage.jsx'))
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'))
+const ProfilePage = lazy(() => import('./pages/ProfilePage.jsx'))
+const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'))
+const ResultsPage = lazy(() => import('./pages/ResultsPage.jsx'))
+const RoadmapPage = lazy(() => import('./pages/RoadmapPage.jsx'))
+const SavedAnalysisPage = lazy(() => import('./pages/SavedAnalysisPage.jsx'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage.jsx'))
 
 function RootRedirect() {
   const { user, loading } = useAuth()
@@ -28,6 +30,8 @@ function RootRedirect() {
 
 export default function App() {
   return (
+    <ErrorBoundary>
+    <Suspense fallback={<PageLoader label="Loading page..." />}>
     <Routes>
       <Route path="/" element={<RootRedirect />} />
       <Route path="login" element={<LoginPage />} />
@@ -49,5 +53,7 @@ export default function App() {
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
+    </Suspense>
+    </ErrorBoundary>
   )
 }
