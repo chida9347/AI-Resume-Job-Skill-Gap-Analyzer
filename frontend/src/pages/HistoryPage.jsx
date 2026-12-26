@@ -192,7 +192,7 @@ export default function HistoryPage() {
                   <Link className="text-button" to={`/analyses/${item.id}`}>Open <ArrowRight size={15} /></Link>
                 )}
                 {activeTab === 'interviews' && (
-                  <Link className="text-button" to="/interview">Continue <ArrowRight size={15} /></Link>
+                  <Link className="text-button" to={`/interviews/${item.id}`}>Continue <ArrowRight size={15} /></Link>
                 )}
                 <button
                   className="icon-link danger-link"
