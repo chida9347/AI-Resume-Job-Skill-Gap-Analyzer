@@ -489,6 +489,18 @@ class SaveAnalysisInput(BaseModel):
     learning_paths: list[dict] = Field(default_factory=list)
 
 
+class SaveAnalysisBundleInput(BaseModel):
+    resume: SaveResumeInput
+    job: SaveJobInput
+    analysis: SaveAnalysisInput
+
+
+class SaveAnalysisBundleResponse(BaseModel):
+    resume_id: str
+    job_id: str
+    analysis_id: str
+
+
 class AnalysisSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
