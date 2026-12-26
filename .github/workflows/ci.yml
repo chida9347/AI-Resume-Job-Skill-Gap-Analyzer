@@ -38,7 +38,7 @@ jobs:
           ENABLE_SEMANTIC_MATCHING: "false"
           ENABLE_OPENAI_REWRITER: "false"
           ENABLE_OCR: "false"
-        run: pytest -q
+        run: python -m pytest -q
 
   frontend:
     name: Frontend tests and build
