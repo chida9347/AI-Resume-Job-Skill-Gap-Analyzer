@@ -24,6 +24,8 @@ from models.schemas import (
     JobSummary,
     ResumeDetail,
     ResumeSummary,
+    SaveAnalysisBundleInput,
+    SaveAnalysisBundleResponse,
     SaveAnalysisInput,
     SaveInterviewInput,
     SaveJobInput,
@@ -154,6 +156,57 @@ def delete_job(
 # ---------------------------------------------------------------------------
 # Analyses
 # ---------------------------------------------------------------------------
+@router.post(
+    "/analyses/bundle",
+    response_model=SaveAnalysisBundleResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def save_analysis_bundle(
+    payload: SaveAnalysisBundleInput,
+    db: Session = Depends(get_db),
+    current: User = Depends(get_current_user),
+) -> SaveAnalysisBundleResponse:
+    """Persist a resume, job and their analysis in one database transaction."""
+    resume = Resume(
+        user_id=current.id,
+        filename=payload.resume.filename,
+        text=payload.resume.text,
+        structured=payload.resume.structured,
+        confidence=payload.resume.confidence,
+        warnings=payload.resume.warnings,
+    )
+    job = JobDescription(
+        user_id=current.id,
+        title=payload.job.title,
+        company=payload.job.company,
+        text=payload.job.text,
+        structured=payload.job.structured,
+    )
+    try:
+        db.add_all([resume, job])
+        db.flush()
+        analysis = Analysis(
+            user_id=current.id,
+            resume_id=resume.id,
+            job_id=job.id,
+            role=payload.analysis.role,
+            comparison=payload.analysis.comparison,
+            ats=payload.analysis.ats,
+            suggestions=payload.analysis.suggestions,
+            learning_paths=payload.analysis.learning_paths,
+        )
+        db.add(analysis)
+        db.commit()
+        return SaveAnalysisBundleResponse(
+            resume_id=resume.id,
+            job_id=job.id,
+            analysis_id=analysis.id,
+        )
+    except Exception:
+        db.rollback()
+        raise
+
+
 @router.post("/analyses", response_model=AnalysisDetail, status_code=status.HTTP_201_CREATED)
 def save_analysis(
     payload: SaveAnalysisInput,

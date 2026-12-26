@@ -117,29 +117,29 @@ export function WorkspaceProvider({ children }) {
         let saveWarning = ''
         if (saveToHistory && isAuthenticated) {
           try {
-            const savedResume = await api.saveResume({
-              filename: file?.name || 'pasted-resume.txt',
-              text,
-              structured: analysis.structured_resume || {},
-              confidence: analysis.meta?.resume_confidence || 0,
-              warnings: analysis.meta?.resume_warnings || [],
+            const saved = await api.saveAnalysisBundle({
+              resume: {
+                filename: file?.name || 'pasted-resume.txt',
+                text,
+                structured: analysis.structured_resume || {},
+                confidence: analysis.meta?.resume_confidence || 0,
+                warnings: analysis.meta?.resume_warnings || [],
+              },
+              job: {
+                title: analysis.job?.title || '',
+                company: analysis.job?.company || '',
+                text: jobDescription,
+                structured: analysis.job || {},
+              },
+              analysis: {
+                role: role || analysis?.interview?.role || analysis?.job?.title || '',
+                comparison: analysis.comparison || {},
+                ats: analysis.ats || {},
+                suggestions: analysis.suggestions || [],
+                learning_paths: analysis.learning_paths || [],
+              },
             })
-            const savedJob = await api.saveJob({
-              title: analysis.job?.title || '',
-              company: analysis.job?.company || '',
-              text: jobDescription,
-              structured: analysis.job || {},
-            })
-            const savedAnalysis = await api.saveAnalysis({
-              resume_id: savedResume.id,
-              job_id: savedJob.id,
-              role: role || analysis?.interview?.role || analysis?.job?.title || '',
-              comparison: analysis.comparison || {},
-              ats: analysis.ats || {},
-              suggestions: analysis.suggestions || [],
-              learning_paths: analysis.learning_paths || [],
-            })
-            savedAnalysisId = savedAnalysis.id
+            savedAnalysisId = saved.analysis_id
           } catch (saveFailure) {
             saveWarning = getErrorMessage(
               saveFailure,
