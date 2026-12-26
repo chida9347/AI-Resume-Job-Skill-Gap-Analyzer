@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import get_settings
 from database import get_db
 from models.db import RefreshToken, User
+from ratelimit import SlidingWindowLimiter
 from models.schemas import (
     ChangePasswordInput,
     DeleteAccountInput,
@@ -27,6 +29,7 @@ from models.schemas import (
     UserPublic,
 )
 from security import (
+    client_ip,
     create_access_token,
     create_refresh_token,
     get_current_user,
@@ -36,6 +39,14 @@ from security import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+# Attempts are counted before the password check, so parallel requests cannot
+# all slip under the limit. (limit, window seconds) per scope.
+_login_limiter = SlidingWindowLimiter()
+_LOGIN_LIMITS = {"pair": (10, 300), "ip": (50, 300), "email": (100, 900)}
+# Verified for unknown emails so both paths cost one bcrypt check.
+_DUMMY_HASH = hash_password("not-a-real-password")
 
 
 def _aware(value: datetime) -> datetime:
@@ -68,16 +79,34 @@ def register(payload: RegisterInput, db: Session = Depends(get_db)) -> TokenPair
         full_name=payload.full_name.strip(),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An account with this email already exists.") from exc
     db.refresh(user)
     return _issue_tokens(db, user)
 
 
 @router.post("/login", response_model=TokenPair)
-def login(payload: LoginInput, db: Session = Depends(get_db)) -> TokenPair:
+def login(payload: LoginInput, request: Request, db: Session = Depends(get_db)) -> TokenPair:
+    ip = client_ip(request)
+    keys = {"pair": f"pair:{ip}:{payload.email}", "ip": f"ip:{ip}", "email": f"email:{payload.email}"}
+    retry, attempt = _login_limiter.hit_all([(key, *_LOGIN_LIMITS[scope]) for scope, key in keys.items()])
+    if retry:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many sign-in attempts. Try again in a few minutes.",
+            headers={"Retry-After": str(retry)},
+        )
     user = db.scalar(select(User).where(User.email == payload.email))
-    if user is None or not verify_password(payload.password, user.password_hash):
+    valid = verify_password(payload.password, user.password_hash if user else _DUMMY_HASH)
+    if user is None or not valid:
         raise HTTPException(status_code=401, detail="Incorrect email or password.")
+    # Return only this request's quota; earlier and parallel attempts still count.
+    _login_limiter.refund(keys["pair"], attempt)
+    _login_limiter.refund(keys["ip"], attempt)
+    _login_limiter.refund(keys["email"], attempt)
     if not user.is_active:
         raise HTTPException(status_code=403, detail="This account is inactive.")
     return _issue_tokens(db, user)
@@ -94,8 +123,14 @@ def refresh(payload: RefreshInput, db: Session = Depends(get_db)) -> TokenPair:
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="Account not found or inactive.")
     # Rotation limits replay of a stolen token.
-    token.revoked = True
+    claimed = db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.id == token.id, RefreshToken.revoked.is_(False))
+        .values(revoked=True)
+    )
     db.commit()
+    if claimed.rowcount != 1:
+        raise HTTPException(status_code=401, detail="Refresh token is invalid or expired. Sign in again.")
     return _issue_tokens(db, user)
 
 

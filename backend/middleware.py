@@ -10,13 +10,15 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections import defaultdict, deque
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.routing import Match
 
 from config import get_settings
+from ratelimit import SlidingWindowLimiter
+from security import client_ip
 
 logger = logging.getLogger("roleprint.request")
 access_logger = logging.getLogger("roleprint.access")
@@ -52,26 +54,28 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def _route_key(request: Request) -> str:
+    """Route template, so invented paths or ids cannot mint unlimited buckets."""
+    for route in getattr(request.app.state, "limited_routes", ()):
+        if route.matches(request.scope)[0] != Match.NONE:
+            return route.path
+    return "unmatched"
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    _hits: dict[str, deque[float]] = defaultdict(deque)
+    limiter = SlidingWindowLimiter()
 
     async def dispatch(self, request: Request, call_next):
         settings = get_settings()
         if not settings.enable_rate_limit or request.url.path in {"/health", "/docs", "/openapi.json"}:
             return await call_next(request)
 
-        forwarded = request.headers.get("x-forwarded-for", "")
-        client = forwarded.split(",")[0].strip() if forwarded else (
-            request.client.host if request.client else "unknown"
+        retry_after = self.limiter.hit(
+            f"{client_ip(request)}:{_route_key(request)}",
+            settings.rate_limit_requests,
+            settings.rate_limit_window_seconds,
         )
-        key = f"{client}:{request.url.path}"
-        now = time.monotonic()
-        window = settings.rate_limit_window_seconds
-        bucket = self._hits[key]
-        while bucket and now - bucket[0] > window:
-            bucket.popleft()
-        if len(bucket) >= settings.rate_limit_requests:
-            retry_after = max(1, int(window - (now - bucket[0])))
+        if retry_after:
             return JSONResponse(
                 status_code=429,
                 content={
@@ -80,8 +84,35 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 },
                 headers={"Retry-After": str(retry_after)},
             )
-        bucket.append(now)
         return await call_next(request)
+
+
+class UploadLimitMiddleware:
+    """Count upload bytes as they stream in, without holding the body."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != "/upload_resume":
+            return await self.app(scope, receive, send)
+        # The extra 64 KB allows for multipart framing; the parser checks the file itself.
+        limit = get_settings().max_upload_bytes + 64 * 1024
+        message = "The uploaded file is too large."
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length.isdigit() and int(length) > limit:
+            return await JSONResponse(status_code=413, content={"detail": message})(scope, receive, send)
+        size = 0
+
+        async def counted():
+            nonlocal size
+            chunk = await receive()
+            size += len(chunk.get("body", b""))
+            if size > limit:
+                raise HTTPException(status_code=413, detail=message)
+            return chunk
+
+        await self.app(scope, counted, send)
 
 
 def configure_logging(level: str = "INFO") -> None:

@@ -18,7 +18,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from config import get_settings
 from database import init_db
 from errors import install_error_handlers
-from middleware import RateLimitMiddleware, RequestContextMiddleware, configure_logging
+from middleware import (
+    RateLimitMiddleware,
+    RequestContextMiddleware,
+    UploadLimitMiddleware,
+    configure_logging,
+)
 from routes.analyzer import router as analysis_router
 from routes.auth import router as auth_router
 from routes.history import router as history_router
@@ -30,6 +35,8 @@ logger = logging.getLogger("roleprint")
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     configure_logging(settings.log_level)
+    if settings.is_production and settings.using_default_secret:
+        raise RuntimeError("Set JWT_SECRET before running in production.")
     init_db()
     if settings.using_default_secret:
         logger.warning(
@@ -61,6 +68,10 @@ def create_app() -> FastAPI:
 
     # Middleware executes in reverse registration order: request context wraps
     # the rate limiter so rejected requests are still logged with an ID.
+    application.add_middleware(UploadLimitMiddleware)  # innermost: after rate limiting
+    application.add_middleware(RateLimitMiddleware)
+    application.add_middleware(RequestContextMiddleware)
+    # Added last so it is outermost: 429 and 413 responses need CORS headers too.
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -69,14 +80,14 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-Request-ID"],
     )
-    application.add_middleware(RateLimitMiddleware)
-    application.add_middleware(RequestContextMiddleware)
 
     install_error_handlers(application)
 
     application.include_router(auth_router)
     application.include_router(history_router)
     application.include_router(analysis_router)
+    # Listed explicitly: app.routes wraps included routers without their paths.
+    application.state.limited_routes = [*auth_router.routes, *history_router.routes, *analysis_router.routes]
 
     @application.get("/health", tags=["meta"])
     async def health() -> dict:

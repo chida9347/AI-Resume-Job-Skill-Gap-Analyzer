@@ -362,47 +362,49 @@ def extract_structured_resume(text: str) -> dict:
     }
 
 
+_LEARNING = re.compile(
+    r"(?:\b(?:currently|now|presently|still|am|i'm|started)\s+(?:learning|studying|exploring)|^\W*learning)"
+    r"\s*:?\s+(?:[\w+#.-]+\s*(?:,|/|\band\b)\s*)*$",
+    re.IGNORECASE,
+)
+
+
 def skill_evidence(text: str, skill: str) -> list[dict]:
     """Locate a canonical skill and classify how strongly it is demonstrated."""
-    from services.skill_taxonomy import SKILL_BY_NAME
+    from services.skill_taxonomy import find_occurrences
 
-    entry = SKILL_BY_NAME.get(skill)
-    if not entry:
-        return []
     sections = detect_sections(text)
     lines = text.splitlines()
     evidence: list[dict] = []
-    lowered = text.lower()
-    aliases = sorted(entry.aliases, key=len, reverse=True)
-    for alias in aliases:
-        pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(alias) + r"(?![A-Za-z0-9])", re.IGNORECASE)
-        for match in pattern.finditer(text):
-            line_index = text.count("\n", 0, match.start())
-            line = lines[line_index].strip() if line_index < len(lines) else ""
-            section = sections["line_sections"][line_index] if line_index < len(sections["line_sections"]) else "header"
-            section = section or "header"
-            content = _clean(_BULLET.sub("", line))
-            words = content.split()
-            has_action = any(word.strip(".,;:").lower() in ACTION_VERBS for word in words)
-            has_metric = bool(METRIC_PATTERN.search(content))
-            if section in {"experience", "projects"} and (has_action or has_metric) and len(words) >= 5:
-                strength = "strong"
-            elif section in {"skills", "summary", "education"} or len(words) < 5:
-                strength = "mentioned"
-            else:
-                strength = "mentioned"
-            evidence.append(
-                {
-                    "skill": skill,
-                    "section": section,
-                    "sentence": content[:320],
-                    "strength": strength,
-                    "has_metric": has_metric,
-                }
-            )
-            if len(evidence) >= 3:
-                return evidence
-    # Fall back to a section-level mention for aliases with unusual punctuation.
-    if lowered.count(entry.display.lower()):
-        return evidence
-    return evidence
+    # Same matcher as extraction, so filtered mentions never become evidence.
+    for match in find_occurrences(text):
+        if match["skill"] != skill:
+            continue
+        line_index = text.count("\n", 0, match["start"])
+        line = lines[line_index].strip() if line_index < len(lines) else ""
+        section = sections["line_sections"][line_index] if line_index < len(sections["line_sections"]) else "header"
+        section = section or "header"
+        before = text[text.rfind("\n", 0, match["start"]) + 1:match["start"]]
+        content = _clean(_BULLET.sub("", line))
+        words = content.split()
+        has_action = any(word.strip(".,;:").lower() in ACTION_VERBS for word in words)
+        has_metric = bool(METRIC_PATTERN.search(content))
+        if _LEARNING.search(before):
+            strength = "learning"
+        elif section in {"experience", "projects"} and (has_action or has_metric) and len(words) >= 5:
+            strength = "strong"
+        else:
+            strength = "mentioned"
+        evidence.append(
+            {
+                "skill": skill,
+                "section": section,
+                "sentence": content[:320],
+                "strength": strength,
+                "has_metric": has_metric,
+            }
+        )
+
+    # Keep the three strongest, so early skills-list mentions cannot hide a project.
+    rank = {"strong": 0, "mentioned": 1, "learning": 2}
+    return sorted(evidence, key=lambda item: rank[item["strength"]])[:3]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -116,8 +117,29 @@ def get_optional_user(
     return _user_from_credentials(credentials, db)
 
 
+def _from_trusted_proxy(peer: str, allowlist: str) -> bool:
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    address = getattr(address, "ipv4_mapped", None) or address
+    return any(
+        address in ipaddress.ip_network(item.strip()) for item in allowlist.split(",") if item.strip()
+    )
+
+
 def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    """Peer address, unless a trusted proxy supplied the client's."""
+    peer = request.client.host if request.client else "unknown"
+    settings = get_settings()
+    hops = settings.trusted_proxy_hops
+    if hops > 0 and _from_trusted_proxy(peer, settings.trusted_proxies):
+        # A proxy may append a second header line instead of extending the first.
+        header = ",".join(request.headers.getlist("x-forwarded-for"))
+        chain = [part.strip() for part in header.split(",") if part.strip()]
+        if len(chain) >= hops:
+            try:
+                return str(ipaddress.ip_address(chain[-hops]))
+            except ValueError:
+                return peer
+    return peer

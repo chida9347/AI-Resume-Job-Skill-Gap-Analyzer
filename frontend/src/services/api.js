@@ -70,13 +70,20 @@ let refreshPromise = null
 async function refreshAccessToken() {
   const refreshToken = tokenStore.getRefresh()
   if (!refreshToken) throw new Error('No refresh token available.')
-  const response = await axios.post(
-    `${BASE_URL}/auth/refresh`,
-    { refresh_token: refreshToken },
-    { timeout: 30000, headers: { Accept: 'application/json' } },
-  )
-  tokenStore.setSession(response.data)
-  return response.data.access_token
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/auth/refresh`,
+      { refresh_token: refreshToken },
+      { timeout: 30000, headers: { Accept: 'application/json' } },
+    )
+    tokenStore.setSession(response.data)
+    return response.data.access_token
+  } catch (error) {
+    // Another tab may have rotated the token first: use the session it stored.
+    const latest = tokenStore.getRefresh()
+    if (latest && latest !== refreshToken) return tokenStore.getAccess()
+    throw error
+  }
 }
 
 api.interceptors.response.use(
@@ -102,8 +109,13 @@ api.interceptors.response.use(
       original.headers = { ...(original.headers || {}), Authorization: `Bearer ${token}` }
       return api(original)
     } catch (refreshError) {
-      tokenStore.clear()
-      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+      // A timeout, rate limit or server error says nothing about the session.
+      const code = refreshError.response?.status
+      const transient = tokenStore.getRefresh() && (!code || code === 429 || code >= 500)
+      if (!transient) {
+        tokenStore.clear()
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+      }
       return Promise.reject(refreshError)
     }
   },

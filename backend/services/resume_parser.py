@@ -7,11 +7,14 @@ anonymous flow leaves no resume copy behind.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import zipfile
 from io import BytesIO
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from config import get_settings
 
@@ -93,6 +96,9 @@ def _extract_docx(content: bytes) -> str:
     from docx.text.paragraph import Paragraph
 
     try:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            if sum(item.file_size for item in archive.infolist()) > 50 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="This DOCX expands to more than 50 MB.")
         document = Document(BytesIO(content))
         blocks: list[str] = []
         for child in document.element.body.iterchildren():
@@ -102,6 +108,8 @@ def _extract_docx(content: bytes) -> str:
                 table = Table(child, document)
                 blocks.extend("\t".join(cell.text for cell in row.cells) for row in table.rows)
         return "\n".join(blocks)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=400, detail="Could not read this DOCX. Try saving it again or upload a PDF."
@@ -130,7 +138,16 @@ def _ocr_pdf(content: bytes) -> str:
         return ""
 
 
+# Each parse holds a whole file plus parser objects, so cap how many run at once.
+_parse_slots = asyncio.Semaphore(4)
+
+
 async def extract_resume_text(file: UploadFile) -> str:
+    async with _parse_slots:
+        return await _extract_resume_text(file)
+
+
+async def _extract_resume_text(file: UploadFile) -> str:
     settings = _settings()
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in _ALLOWED_SUFFIXES:
@@ -141,13 +158,13 @@ async def extract_resume_text(file: UploadFile) -> str:
 
     page_count = 0
     if suffix == ".pdf":
-        text, page_count = _extract_pdf(content)
+        text, page_count = await run_in_threadpool(_extract_pdf, content)
         if not text.strip():
-            text = _ocr_pdf(content)
+            text = await run_in_threadpool(_ocr_pdf, content)
             if text.strip():
                 logger.info("Scanned PDF processed with optional OCR (pages=%s).", page_count)
     else:
-        text = _extract_docx(content)
+        text = await run_in_threadpool(_extract_docx, content)
 
     if not text.strip():
         detail = "No readable text found. If this is a scanned PDF, enable OCR or upload a text-based file."

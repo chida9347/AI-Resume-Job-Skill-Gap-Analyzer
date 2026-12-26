@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import datetime
 
 from services.analyzer import compare_resume_to_job, extract_skills
 from services.job_service import analyze_job_description
 from services.resume_structurer import extract_structured_resume
-from services.skill_taxonomy import DISPLAY_NAMES, SKILLS, category_of
+from services.skill_taxonomy import DISPLAY_NAMES, SKILLS, category_of, implied_skills
 from services.text_utils import (
     ACTION_VERBS,
     METRIC_PATTERN,
@@ -64,7 +65,7 @@ _EXPERIENCE_DATE = re.compile(
     r"(?:(?:19|20)\d{2}|present|current)",
     re.IGNORECASE,
 )
-_YEAR = re.compile(r"\b(19|20)\d{2}\b")
+_YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
 
 
 def _keyword_present(keyword: str, text: str) -> bool:
@@ -113,7 +114,7 @@ def _section_scores(resume_text: str, structured: dict) -> dict[str, int]:
     }
 
 
-def _section_component(section: dict[str, int]) -> int:
+def _section_component(section: dict[str, int], years_required: bool = True) -> int:
     weights = {
         "skills": 0.24,
         "experience": 0.28,
@@ -122,7 +123,10 @@ def _section_component(section: dict[str, int]) -> int:
         "contact": 0.10,
         "certifications": 0.04,
     }
-    return round(sum(section[key] * weight for key, weight in weights.items()))
+    # Entry-level roles: projects can stand in for a missing experience section.
+    if not years_required and not section["experience"] and section["projects"] == 100:
+        weights.pop("experience")
+    return round(sum(section[key] * weight for key, weight in weights.items()) / sum(weights.values()))
 
 
 def _formatting_quality(resume_text: str, structured: dict) -> tuple[int, list[str]]:
@@ -158,32 +162,59 @@ def _formatting_quality(resume_text: str, structured: dict) -> tuple[int, list[s
     return max(0, min(100, score)), notes
 
 
+def _lines_with_section(resume_text: str) -> list[tuple[str, str]]:
+    lines = resume_text.splitlines()
+    return list(zip(lines, detect_sections(resume_text)["line_sections"]))
+
+
+def _work_text(resume_text: str) -> str:
+    """Lines that can date work experience; study and project dates cannot."""
+    skip = {"education", "projects", "certifications", "awards"}
+    return "\n".join(
+        line
+        for line, section in _lines_with_section(resume_text)
+        if section == "experience" or (section not in skip and not _EDUCATION_DEGREE.search(line))
+    )
+
+
+def _experience_is_relevant(resume_text: str, job: dict, structured: dict) -> bool:
+    wanted = {*job["required_skills"], *job["preferred_skills"], *job["mentioned_skills"]}
+    if not wanted:
+        return True
+    text = "\n".join(line for line, section in _lines_with_section(resume_text) if section == "experience")
+    found = extract_skills(text or "\n".join(str(item) for item in structured["experience"]))
+    return bool(wanted & {*found, *(implied for skill in found for implied in implied_skills(skill))})
+
+
 def _experience_relevance(resume_text: str, job: dict, structured: dict) -> tuple[int, str]:
     required_years = job["experience"].get("min_years")
-    dates = _EXPERIENCE_DATE.findall(resume_text)
+    # 0 ("0-2 years") is an entry-level role, not a requirement anyone "meets".
+    required_years = required_years or None
+    dates = _EXPERIENCE_DATE.findall(_work_text(resume_text))
     resume_years = 0
     for span in dates:
         years = [int(value) for value in _YEAR.findall(span)]
         if len(years) >= 2:
-            resume_years += max(0, years[-1] - years[0])
+            resume_years += max(0, min(years[-1], datetime.now().year) - years[0])
         elif years and re.search(r"present|current", span, re.I):
-            from datetime import datetime
-
             resume_years += max(0, datetime.now().year - years[0])
     has_experience = bool(structured["experience"]) or bool(dates)
+    relevant = _experience_is_relevant(resume_text, job, structured)
     if required_years is not None:
         if resume_years >= required_years:
-            return 100, f"About {resume_years} year(s) of dated experience meets the {required_years}-year requirement."
+            return (100 if relevant else 60), f"About {resume_years} year(s) of dated experience meets the {required_years}-year requirement."
         if resume_years >= max(0, required_years - 1):
-            return 70, f"About {resume_years} year(s) of dated experience is close to the {required_years}-year requirement."
+            return (70 if relevant else 50), f"About {resume_years} year(s) of dated experience is close to the {required_years}-year requirement."
         if has_experience:
             return 45, f"Experience is present but dated evidence ({resume_years} year(s)) is below the {required_years}-year request."
         return 20, f"No dated experience was found; the role asks for {required_years}+ year(s)."
     if has_experience:
+        if not relevant:
+            return 60, "Experience is present but does not mention any of this role's skills."
         if METRIC_PATTERN.search("\n".join(str(item) for item in structured["experience"])):
             return 100, "Experience is present and includes measurable outcomes."
         return 80, "Experience is present; add verified outcomes to strengthen it."
-    return 30, "No clearly structured experience section was detected."
+    return 60, "No work experience listed; the role states no minimum, so this is a neutral score."
 
 
 def _education_relevance(resume_text: str, job: dict, structured: dict) -> tuple[int, str]:
@@ -203,7 +234,11 @@ def _education_relevance(resume_text: str, job: dict, structured: dict) -> tuple
 def _project_relevance(resume_text: str, job: dict, structured: dict) -> tuple[int, str]:
     projects = structured["projects"]
     if not projects:
-        return 20, "No projects section was detected."
+        if structured["experience"]:
+            if not _experience_is_relevant(resume_text, job, structured):
+                return 30, "No projects section, and listed experience does not mention this role's skills."
+            return 55, "No projects section; listed experience counts in part."
+        return 0, "No projects section was detected."
     required = set(job["required_skills"])
     if not required:
         return 75, "Projects are present; no mandatory skills were detected to compare against."
@@ -266,7 +301,7 @@ def score_resume(
     keyword_match = round(len(matched_keywords) / len(job_keywords) * 100) if job_keywords else 0
 
     sections = _section_scores(resume_text, structured)
-    section_component = _section_component(sections)
+    section_component = _section_component(sections, bool(job["experience"].get("min_years")))
     formatting, formatting_notes = _formatting_quality(resume_text, structured)
     experience_score, experience_reason = _experience_relevance(resume_text, job, structured)
     education_score, education_reason = _education_relevance(resume_text, job, structured)

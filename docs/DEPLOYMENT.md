@@ -256,3 +256,9 @@ using the deployment for anything real.
 | 413 on upload | Proxy body limit | Raise `client_max_body_size`. |
 | SPA routes 404 | Missing history fallback | Keep the nginx `try_files` rule. |
 | Semantic matching silently lexical | No cached model | Install and provision the model, or accept the fallback. |
+
+## Required production settings
+- `JWT_SECRET`: a long random value. With `ENVIRONMENT=production` the API will not start without it.
+- `TRUSTED_PROXY_HOPS`: the number of proxies that append to `X-Forwarded-For`. Verify it on your host. Too high allows spoofing.
+- `TRUSTED_PROXIES`: the proxies' IPs or CIDRs. `X-Forwarded-For` is read only when the connecting peer is in this list. Unless both are set, all users behind a proxy share one IP limit.
+- Keep uvicorn's `--no-proxy-headers`, so the app sees the real connecting peer.

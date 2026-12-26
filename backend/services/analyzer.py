@@ -280,6 +280,13 @@ def compare_resume_to_job(
         if skill in resume_set:
             evidence = evidence_for(skill)
             summary = _evidence_summary(skill, evidence)
+            if evidence and all(item["strength"] == "learning" for item in evidence):
+                return {
+                    "status": "partial",
+                    "credit": 0.3,
+                    "evidence": evidence,
+                    "reason": "Described as something you are currently learning.",
+                }
             if summary["strength"] == "strong":
                 return {
                     "status": "strong",
