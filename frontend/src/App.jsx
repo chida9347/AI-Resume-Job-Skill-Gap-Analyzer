@@ -45,6 +45,7 @@ export default function App() {
         <Route path="editor" element={<EditorPage />} />
         <Route path="roadmap" element={<RoadmapPage />} />
         <Route path="interview" element={<InterviewPage />} />
+        <Route path="interviews/:id" element={<InterviewPage />} />
         <Route path="jobs" element={<JobMatchPage />} />
         <Route path="history" element={<HistoryPage />} />
         <Route path="analyses/:id" element={<SavedAnalysisPage />} />
