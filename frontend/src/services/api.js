@@ -302,6 +302,11 @@ export async function rankJobs(resumeText, jobs, weights) {
 // ---------------------------------------------------------------------------
 // Saved history (authenticated)
 // ---------------------------------------------------------------------------
+export async function saveAnalysisBundle(payload) {
+  const { data } = await api.post('/analyses/bundle', payload)
+  return data
+}
+
 export async function saveResume(payload) {
   const { data } = await api.post('/resumes', payload)
   return data
